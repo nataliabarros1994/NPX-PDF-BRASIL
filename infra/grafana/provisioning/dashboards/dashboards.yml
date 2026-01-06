@@ -1,0 +1,17 @@
+# ==============================================================================
+# Grafana Dashboard Provisioning for PDF Brasil
+# ==============================================================================
+
+apiVersion: 1
+
+providers:
+  - name: 'PDF Brasil Dashboards'
+    orgId: 1
+    folder: 'PDF Brasil'
+    folderUid: 'pdfbrasil'
+    type: file
+    disableDeletion: false
+    updateIntervalSeconds: 30
+    allowUiUpdates: true
+    options:
+      path: /var/lib/grafana/dashboards

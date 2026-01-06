@@ -1,0 +1,99 @@
+# ==============================================================================
+# Grafana Datasource Provisioning for PDF Brasil
+# ==============================================================================
+# Three Pillars of Observability - All correlated!
+# Traces <-> Logs <-> Metrics
+# ==============================================================================
+
+apiVersion: 1
+
+datasources:
+  # ==========================================================================
+  # METRICS - Prometheus
+  # ==========================================================================
+  - name: Prometheus
+    type: prometheus
+    access: proxy
+    url: http://prometheus:9090
+    isDefault: true
+    editable: false
+    uid: prometheus
+    jsonData:
+      timeInterval: "15s"
+      httpMethod: POST
+      exemplarTraceIdDestinations:
+        - name: trace_id
+          datasourceUid: jaeger
+
+  # ==========================================================================
+  # TRACES - Jaeger
+  # ==========================================================================
+  - name: Jaeger
+    type: jaeger
+    access: proxy
+    url: http://jaeger:16686
+    editable: false
+    uid: jaeger
+    jsonData:
+      tracesToLogsV2:
+        datasourceUid: loki
+        spanStartTimeShift: '-1h'
+        spanEndTimeShift: '1h'
+        filterByTraceID: true
+        filterBySpanID: true
+        customQuery: true
+        query: '{job="pdfbrasil-api"} | json | trace_id="${__span.traceId}"'
+        tags:
+          - key: 'service.name'
+            value: 'service_name'
+      tracesToMetrics:
+        datasourceUid: prometheus
+        spanStartTimeShift: '-1h'
+        spanEndTimeShift: '1h'
+        tags:
+          - key: 'service.name'
+            value: 'service'
+        queries:
+          - name: 'Request Rate'
+            query: 'sum(rate(http_requests_total{service="$${__tags.service}"}[5m]))'
+          - name: 'Error Rate'
+            query: 'sum(rate(http_requests_total{status=~"5.."}[5m])) / sum(rate(http_requests_total[5m]))'
+          - name: 'P95 Latency'
+            query: 'histogram_quantile(0.95, sum(rate(http_request_duration_seconds_bucket{service="$${__tags.service}"}[5m])) by (le))'
+      nodeGraph:
+        enabled: true
+
+  # ==========================================================================
+  # LOGS - Loki
+  # ==========================================================================
+  - name: Loki
+    type: loki
+    access: proxy
+    url: http://loki:3100
+    editable: false
+    uid: loki
+    jsonData:
+      maxLines: 1000
+      derivedFields:
+        - datasourceUid: jaeger
+          matcherRegex: '"trace_id":"([a-f0-9]+)"'
+          name: TraceID
+          url: '$${__value.raw}'
+          urlDisplayLabel: 'View Trace'
+        - datasourceUid: jaeger
+          matcherRegex: 'trace_id=([a-f0-9]+)'
+          name: TraceID
+          url: '$${__value.raw}'
+          urlDisplayLabel: 'View Trace'
+
+  # ==========================================================================
+  # ALERTMANAGER
+  # ==========================================================================
+  - name: Alertmanager
+    type: alertmanager
+    access: proxy
+    url: http://alertmanager:9093
+    editable: false
+    uid: alertmanager
+    jsonData:
+      implementation: prometheus

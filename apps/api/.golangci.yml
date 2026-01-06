@@ -1,0 +1,71 @@
+# golangci-lint configuration for PDF Brasil API
+# https://golangci-lint.run/usage/configuration/
+
+run:
+  timeout: 5m
+  modules-download-mode: readonly
+
+linters:
+  enable:
+    - errcheck
+    - gosimple
+    - govet
+    - ineffassign
+    - staticcheck
+    - unused
+    - gofmt
+    - goimports
+    - misspell
+    - unconvert
+    - goconst
+    - gosec
+    - bodyclose
+    - contextcheck
+    - noctx
+    - exportloopref
+
+  disable:
+    - exhaustive
+    - exhaustruct
+    - varnamelen
+    - wrapcheck
+    - ireturn
+
+linters-settings:
+  govet:
+    enable-all: true
+    disable:
+      - fieldalignment
+
+  gosec:
+    excludes:
+      - G104 # Audit errors not checked
+      - G304 # File path provided as taint input
+
+  goconst:
+    min-len: 3
+    min-occurrences: 3
+
+  misspell:
+    locale: US
+
+  goimports:
+    local-prefixes: github.com/pdfbrasil/api
+
+issues:
+  max-issues-per-linter: 50
+  max-same-issues: 10
+
+  exclude-rules:
+    - path: _test\.go
+      linters:
+        - gosec
+        - goconst
+
+    - path: cmd/
+      linters:
+        - goconst
+
+    - path: internal/config/
+      linters:
+        - gosec

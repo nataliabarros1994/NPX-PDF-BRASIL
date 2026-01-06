@@ -1,0 +1,35 @@
+version: "3.8"
+
+# Development overrides
+# Usage: docker-compose -f docker-compose.yml -f docker-compose.dev.yml up
+
+services:
+  postgres:
+    ports:
+      - "5432:5432"
+    environment:
+      POSTGRES_USER: pdfbrasil
+      POSTGRES_PASSWORD: pdfbrasil_dev
+      POSTGRES_DB: pdfbrasil
+
+  redis:
+    ports:
+      - "6379:6379"
+
+  # ===========================================
+  # Redis Commander (Dev UI for Redis)
+  # ===========================================
+  redis-commander:
+    image: rediscommander/redis-commander:latest
+    container_name: pdfbrasil-redis-commander
+    restart: unless-stopped
+    environment:
+      REDIS_HOSTS: local:redis:6379
+    ports:
+      - "8081:8081"
+    depends_on:
+      - redis
+    networks:
+      - pdfbrasil-network
+    profiles:
+      - dev-tools

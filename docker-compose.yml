@@ -1,0 +1,284 @@
+version: "3.8"
+
+# ==============================================================================
+# PDF Brasil - Full-Cycle Engineering Stack
+# ==============================================================================
+#
+# USAGE:
+#   Production (core only):     docker-compose up -d
+#   Development (full stack):   docker-compose --profile dev up -d
+#
+# PROFILES:
+#   - (no profile): Core services only (postgres, redis)
+#   - dev:          Full development stack with observability, email testing
+#
+# DEV PROFILE INCLUDES:
+#   - Observability: Prometheus, Grafana, Jaeger, Loki, Promtail, OTel Collector
+#   - Email:         Mailhog (SMTP trap for testing)
+#   - Alerting:      Alertmanager
+#
+# ==============================================================================
+
+services:
+  # ============================================================================
+  # CORE INFRASTRUCTURE SERVICES
+  # ============================================================================
+
+  postgres:
+    image: postgres:16-alpine
+    container_name: pdfbrasil_postgres
+    restart: unless-stopped
+    ports:
+      - "5432:5432"
+    environment:
+      POSTGRES_USER: pdfbrasil
+      POSTGRES_PASSWORD: pdfbrasil_dev
+      POSTGRES_DB: pdfbrasil
+      PGDATA: /var/lib/postgresql/data/pgdata
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U pdfbrasil -d pdfbrasil"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    labels:
+      - "logging=promtail"
+      - "logging_jobname=postgres"
+    networks:
+      - pdfbrasil-network
+
+  redis:
+    image: redis:7-alpine
+    container_name: pdfbrasil_redis
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    command: redis-server --appendonly yes
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    labels:
+      - "logging=promtail"
+      - "logging_jobname=redis"
+    networks:
+      - pdfbrasil-network
+
+  # ============================================================================
+  # DEV PROFILE - DEVELOPMENT & TESTING TOOLS
+  # ============================================================================
+  # These services only run with: docker-compose --profile dev up -d
+  # ============================================================================
+
+  # --------------------------------------------------------------------------
+  # EMAIL TESTING - Mailhog (SMTP Trap)
+  # --------------------------------------------------------------------------
+  # Captures all emails sent by the application for testing
+  # Web UI: http://localhost:8025
+  # SMTP: localhost:1025
+  mailhog:
+    image: mailhog/mailhog:latest
+    container_name: pdfbrasil_mailhog
+    profiles: ["dev"]
+    ports:
+      - "1025:1025"   # SMTP server
+      - "8025:8025"   # Web UI
+    labels:
+      - "logging=promtail"
+      - "logging_jobname=mailhog"
+    networks:
+      - pdfbrasil-network
+
+  # ============================================================================
+  # OBSERVABILITY STACK - THREE PILLARS (DEV PROFILE)
+  # ============================================================================
+
+  # --------------------------------------------------------------------------
+  # OpenTelemetry Collector - VENDOR NEUTRAL TELEMETRY ROUTER
+  # --------------------------------------------------------------------------
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.91.0
+    container_name: pdfbrasil_otel_collector
+    profiles: ["dev"]
+    command: ["--config=/etc/otel-collector-config.yaml"]
+    volumes:
+      - ./infra/otel/otel-collector-config.yaml:/etc/otel-collector-config.yaml:ro
+    ports:
+      - "4317:4317"   # OTLP gRPC receiver
+      - "4318:4318"   # OTLP HTTP receiver
+      - "8888:8888"   # Prometheus metrics exposed by collector
+      - "8889:8889"   # Prometheus exporter metrics
+      - "13133:13133" # Health check
+    depends_on:
+      - jaeger
+      - loki
+    labels:
+      - "logging=promtail"
+      - "logging_jobname=otel-collector"
+    networks:
+      - pdfbrasil-network
+
+  # --------------------------------------------------------------------------
+  # TRACES - Jaeger
+  # --------------------------------------------------------------------------
+  jaeger:
+    image: jaegertracing/all-in-one:1.52
+    container_name: pdfbrasil_jaeger
+    profiles: ["dev"]
+    ports:
+      - "16686:16686"     # UI
+      - "14250:14250"     # gRPC (model.proto)
+      - "14268:14268"     # HTTP Thrift
+      - "6831:6831/udp"   # UDP Thrift compact
+    environment:
+      - COLLECTOR_OTLP_ENABLED=true
+      - LOG_LEVEL=info
+      - SPAN_STORAGE_TYPE=memory
+    labels:
+      - "logging=promtail"
+      - "logging_jobname=jaeger"
+    networks:
+      - pdfbrasil-network
+
+  # --------------------------------------------------------------------------
+  # LOGS - Loki (Log Aggregation)
+  # --------------------------------------------------------------------------
+  loki:
+    image: grafana/loki:2.9.2
+    container_name: pdfbrasil_loki
+    profiles: ["dev"]
+    ports:
+      - "3100:3100"
+    command: -config.file=/etc/loki/loki-config.yaml
+    volumes:
+      - ./infra/loki/loki-config.yaml:/etc/loki/loki-config.yaml:ro
+      - loki_data:/loki
+    healthcheck:
+      test: ["CMD-SHELL", "wget --no-verbose --tries=1 --spider http://localhost:3100/ready || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    labels:
+      - "logging=promtail"
+      - "logging_jobname=loki"
+    networks:
+      - pdfbrasil-network
+
+  # --------------------------------------------------------------------------
+  # LOGS - Promtail (Log Shipper to Loki)
+  # --------------------------------------------------------------------------
+  promtail:
+    image: grafana/promtail:2.9.2
+    container_name: pdfbrasil_promtail
+    profiles: ["dev"]
+    volumes:
+      - ./infra/promtail/promtail-config.yaml:/etc/promtail/promtail-config.yaml:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - /var/lib/docker/containers:/var/lib/docker/containers:ro
+    command: -config.file=/etc/promtail/promtail-config.yaml
+    depends_on:
+      loki:
+        condition: service_healthy
+    networks:
+      - pdfbrasil-network
+
+  # --------------------------------------------------------------------------
+  # METRICS - Prometheus
+  # --------------------------------------------------------------------------
+  prometheus:
+    image: prom/prometheus:v2.48.0
+    container_name: pdfbrasil_prometheus
+    profiles: ["dev"]
+    ports:
+      - "9091:9090"
+    volumes:
+      - ./infra/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./infra/prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
+      - prometheus_data:/prometheus
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.path=/prometheus"
+      - "--web.console.libraries=/etc/prometheus/console_libraries"
+      - "--web.console.templates=/etc/prometheus/consoles"
+      - "--web.enable-lifecycle"
+      - "--web.enable-remote-write-receiver"
+      - "--storage.tsdb.retention.time=15d"
+      - "--enable-feature=exemplar-storage"
+    depends_on:
+      - otel-collector
+    labels:
+      - "logging=promtail"
+      - "logging_jobname=prometheus"
+    networks:
+      - pdfbrasil-network
+
+  # --------------------------------------------------------------------------
+  # ALERTING - Alertmanager
+  # --------------------------------------------------------------------------
+  alertmanager:
+    image: prom/alertmanager:v0.26.0
+    container_name: pdfbrasil_alertmanager
+    profiles: ["dev"]
+    ports:
+      - "9093:9093"
+    volumes:
+      - ./infra/alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      - alertmanager_data:/alertmanager
+    command:
+      - "--config.file=/etc/alertmanager/alertmanager.yml"
+      - "--storage.path=/alertmanager"
+    labels:
+      - "logging=promtail"
+      - "logging_jobname=alertmanager"
+    networks:
+      - pdfbrasil-network
+
+  # --------------------------------------------------------------------------
+  # VISUALIZATION - Grafana
+  # --------------------------------------------------------------------------
+  grafana:
+    image: grafana/grafana:10.2.2
+    container_name: pdfbrasil_grafana
+    profiles: ["dev"]
+    ports:
+      - "3002:3000"
+    environment:
+      - GF_SECURITY_ADMIN_USER=admin
+      - GF_SECURITY_ADMIN_PASSWORD=admin
+      - GF_USERS_ALLOW_SIGN_UP=false
+      - GF_FEATURE_TOGGLES_ENABLE=traceqlEditor tempoSearch tempoBackendSearch tempoServiceGraph traceToMetrics
+      - GF_INSTALL_PLUGINS=grafana-piechart-panel
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./infra/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./infra/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    depends_on:
+      - prometheus
+      - loki
+      - jaeger
+    labels:
+      - "logging=promtail"
+      - "logging_jobname=grafana"
+    networks:
+      - pdfbrasil-network
+
+volumes:
+  # Core services
+  postgres_data:
+    driver: local
+  redis_data:
+    driver: local
+  # Dev profile - Observability
+  prometheus_data:
+  grafana_data:
+  loki_data:
+  alertmanager_data:
+
+networks:
+  pdfbrasil-network:
+    driver: bridge
+    name: pdfbrasil_network

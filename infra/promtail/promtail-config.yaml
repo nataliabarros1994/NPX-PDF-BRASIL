@@ -1,0 +1,62 @@
+# ==============================================================================
+# Promtail Configuration for PDF Brasil - Log Shipper
+# ==============================================================================
+# Collects logs from Docker containers and ships to Loki
+# ==============================================================================
+
+server:
+  http_listen_port: 9080
+  grpc_listen_port: 0
+
+positions:
+  filename: /tmp/positions.yaml
+
+clients:
+  - url: http://loki:3100/loki/api/v1/push
+    tenant_id: pdfbrasil
+    batchwait: 1s
+    batchsize: 1048576
+    timeout: 10s
+
+scrape_configs:
+  # ===========================================================================
+  # Docker Container Logs
+  # ===========================================================================
+  - job_name: containers
+    static_configs:
+      - targets:
+          - localhost
+        labels:
+          job: docker
+          __path__: /var/lib/docker/containers/*/*-json.log
+
+    pipeline_stages:
+      # Parse Docker JSON log format
+      - json:
+          expressions:
+            output: log
+            stream: stream
+            timestamp: time
+
+      - output:
+          source: output
+
+      # Detect log level from common patterns
+      - regex:
+          expression: '(?i)(?P<level>ERROR|WARN|INFO|DEBUG|FATAL|PANIC)'
+
+      - labels:
+          level:
+          stream:
+
+      # Extract security-relevant fields
+      - regex:
+          expression: '(?P<event_type>LOGIN_FAILED|LOGIN_SUCCESS|ACCOUNT_LOCKED|TOKEN_REVOKED|BRUTE_FORCE|RATE_LIMITED)'
+
+      - labels:
+          event_type:
+
+      # Add static labels
+      - static_labels:
+          environment: development
+          namespace: pdfbrasil

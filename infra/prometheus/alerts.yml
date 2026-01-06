@@ -1,0 +1,249 @@
+# ==============================================================================
+# Alerting Rules for PDF Brasil
+# ==============================================================================
+# Security-focused alerts for monitoring attacks and system health
+# ==============================================================================
+
+groups:
+  # ============================================================================
+  # CRITICAL ALERTS - Page immediately
+  # ============================================================================
+  - name: critical
+    rules:
+      # API Down
+      - alert: APIDown
+        expr: up{job="pdfbrasil-api"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "PDF Brasil API is down"
+          description: "The PDF Brasil API has been unreachable for more than 1 minute."
+
+      # High Error Rate (5xx)
+      - alert: HighErrorRate
+        expr: |
+          sum(rate(http_requests_total{status=~"5.."}[5m])) /
+          sum(rate(http_requests_total[5m])) > 0.05
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "High 5xx error rate detected"
+          description: "More than 5% of requests are failing with 5xx errors."
+
+      # P95 Latency High
+      - alert: HighLatencyP95
+        expr: |
+          histogram_quantile(0.95, sum(rate(http_request_duration_seconds_bucket[5m])) by (le))
+          > 2
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "High P95 latency"
+          description: "95th percentile latency is above 2 seconds."
+
+      # Payment Failures Spike
+      - alert: PaymentFailuresHigh
+        expr: |
+          sum(rate(payment_events_total{status="failed"}[15m])) /
+          sum(rate(payment_events_total[15m])) > 0.1
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: "High payment failure rate"
+          description: "More than 10% of payment attempts are failing."
+
+  # ============================================================================
+  # SECURITY ALERTS - Potential attacks
+  # ============================================================================
+  - name: security
+    rules:
+      # Brute Force Attack Detection
+      - alert: BruteForceAttack
+        expr: |
+          sum(rate(auth_attempts_total{result="failed"}[5m])) by (ip) > 10
+        for: 2m
+        labels:
+          severity: critical
+          category: security
+        annotations:
+          summary: "Potential brute force attack detected"
+          description: "IP {{ $labels.ip }} has more than 10 failed auth attempts per minute."
+
+      # Account Lockouts Spike
+      - alert: AccountLockoutsHigh
+        expr: |
+          sum(rate(account_lockouts_total[15m])) > 5
+        for: 5m
+        labels:
+          severity: warning
+          category: security
+        annotations:
+          summary: "High account lockout rate"
+          description: "Many accounts are being locked. Possible coordinated attack."
+
+      # Token Blacklist Surge
+      - alert: TokenBlacklistSurge
+        expr: |
+          sum(rate(token_blacklist_total[5m])) > 100
+        for: 5m
+        labels:
+          severity: warning
+          category: security
+        annotations:
+          summary: "Unusual token blacklist activity"
+          description: "Many tokens are being blacklisted. Check for session hijacking attempts."
+
+      # Rate Limiting Triggered Heavily
+      - alert: RateLimitingActive
+        expr: sum(rate(rate_limit_hits_total[5m])) > 50
+        for: 5m
+        labels:
+          severity: warning
+          category: security
+        annotations:
+          summary: "Heavy rate limiting triggered"
+          description: "Many requests are being rate limited. Possible DDoS or abuse."
+
+      # Unusual File Upload Pattern
+      - alert: SuspiciousFileUploads
+        expr: |
+          sum(rate(file_upload_rejected_total{reason="magic_bytes"}[5m])) > 5
+        for: 5m
+        labels:
+          severity: warning
+          category: security
+        annotations:
+          summary: "Suspicious file upload attempts"
+          description: "Multiple file uploads rejected due to magic bytes mismatch. Possible attack."
+
+      # JWT Token Revoked Access Attempts
+      - alert: RevokedTokenAccessAttempts
+        expr: |
+          sum(rate(auth_revoked_token_attempts_total[5m])) > 10
+        for: 5m
+        labels:
+          severity: warning
+          category: security
+        annotations:
+          summary: "Revoked token access attempts"
+          description: "Multiple attempts to use revoked tokens. Possible token theft."
+
+  # ============================================================================
+  # WARNING ALERTS - Check soon
+  # ============================================================================
+  - name: warning
+    rules:
+      # Elevated Error Rate
+      - alert: ElevatedErrorRate
+        expr: |
+          sum(rate(http_requests_total{status=~"5.."}[5m])) /
+          sum(rate(http_requests_total[5m])) > 0.01
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Elevated 5xx error rate"
+          description: "More than 1% of requests are failing with 5xx errors."
+
+      # P95 Latency Elevated
+      - alert: ElevatedLatencyP95
+        expr: |
+          histogram_quantile(0.95, sum(rate(http_request_duration_seconds_bucket[5m])) by (le))
+          > 1
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Elevated P95 latency"
+          description: "95th percentile latency is above 1 second."
+
+      # High 4xx Error Rate
+      - alert: High4xxErrorRate
+        expr: |
+          sum(rate(http_requests_total{status=~"4.."}[5m])) /
+          sum(rate(http_requests_total[5m])) > 0.1
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "High 4xx error rate"
+          description: "More than 10% of requests are failing with 4xx errors."
+
+      # Auth Failures High
+      - alert: AuthFailuresHigh
+        expr: |
+          sum(rate(auth_attempts_total{result="failed"}[15m])) /
+          sum(rate(auth_attempts_total[15m])) > 0.2
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "High authentication failure rate"
+          description: "More than 20% of auth attempts are failing."
+
+      # Job Processing Slow
+      - alert: JobProcessingSlow
+        expr: |
+          histogram_quantile(0.95, sum(rate(job_processing_duration_seconds_bucket[5m])) by (le, job_type))
+          > 30
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Slow job processing"
+          description: "P95 job processing time is above 30 seconds."
+
+      # Queue Backlog Growing
+      - alert: QueueBacklogGrowing
+        expr: |
+          sum(asynq_queue_size{queue="default"}) > 100
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Job queue backlog growing"
+          description: "More than 100 jobs waiting in queue."
+
+  # ============================================================================
+  # BUSINESS ALERTS
+  # ============================================================================
+  - name: business
+    rules:
+      # No New Subscriptions
+      - alert: NoNewSubscriptions
+        expr: |
+          sum(increase(subscription_events_total{event="created"}[24h])) == 0
+        for: 24h
+        labels:
+          severity: warning
+        annotations:
+          summary: "No new subscriptions in 24 hours"
+          description: "No new subscriptions have been created in the last 24 hours."
+
+      # High Churn Rate
+      - alert: ChurnSpike
+        expr: |
+          sum(increase(subscription_events_total{event="canceled"}[7d])) /
+          sum(active_subscriptions) > 0.1
+        for: 1d
+        labels:
+          severity: warning
+        annotations:
+          summary: "High churn rate detected"
+          description: "More than 10% of subscriptions were canceled in the last week."
+
+      # Free Tier Abuse
+      - alert: FreeTierAbuse
+        expr: |
+          sum(rate(quota_exceeded_total{tier="free"}[1h])) by (user_id) > 20
+        for: 1h
+        labels:
+          severity: warning
+          category: business
+        annotations:
+          summary: "Potential free tier abuse"
+          description: "User hitting free tier limits excessively."
